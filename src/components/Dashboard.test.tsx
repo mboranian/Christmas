@@ -499,3 +499,94 @@ describe('an archived season is read-only', () => {
     expect(mocked.saveGiftsGiving).not.toHaveBeenCalled();
   });
 });
+
+// --- copying an archived item into this season -----------------------------
+
+describe('copying an archived item forward', () => {
+  async function viewMyArchive() {
+    renderDashboard();
+    await screen.findByText('Gloves');
+    fireEvent.change(screen.getByLabelText('Christmas year'), {
+      target: { value: String(ARCHIVE_YEAR) },
+    });
+    await screen.findByText(new RegExp(`viewing the ${ARCHIVE_YEAR} lists`, 'i'));
+  }
+
+  const addButton = () =>
+    screen.queryByRole('button', { name: new RegExp(`add to ${CURRENT_SEASON_YEAR}`, 'i') });
+
+  test('the button only appears on an archived season', async () => {
+    renderDashboard();
+    await screen.findByText('Gloves');
+    expect(addButton()).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Christmas year'), {
+      target: { value: String(ARCHIVE_YEAR) },
+    });
+    await waitFor(() => expect(addButton()).toBeInTheDocument());
+  });
+
+  test('writes to this season, not the archive being viewed', async () => {
+    await viewMyArchive();
+    fireEvent.click(addButton()!);
+
+    await waitFor(() =>
+      expect(mocked.updateUserList).toHaveBeenCalledWith(
+        CURRENT_SEASON_YEAR,
+        'matthew',
+        expect.any(Function)
+      )
+    );
+    // never the archived year
+    for (const call of mocked.updateUserList.mock.calls) {
+      expect(call[0]).not.toBe(ARCHIVE_YEAR);
+    }
+  });
+
+  test('the copy keeps title, link and notes but gets a fresh id and no checks', async () => {
+    lists = lists.map((l) =>
+      l.ownerId !== 'matthew'
+        ? l
+        : {
+            ...l,
+            items: [{
+              id: 'old-1',
+              title: 'Gloves',
+              link: 'https://example.com/gloves',
+              notes: 'size medium',
+              checkedBy: ['elena'],
+              createdAt: 1,
+            }],
+          }
+    );
+
+    await viewMyArchive();
+    fireEvent.click(addButton()!);
+
+    await waitFor(() => expect(matthewItems()).toHaveLength(2));
+    const copy = matthewItems()[1];
+    expect(copy.title).toBe('Gloves');
+    expect(copy.link).toBe('https://example.com/gloves');
+    expect(copy.notes).toBe('size medium');
+    expect(copy.id).not.toBe('old-1');
+    // a fresh wish, not inheriting last year's buyer
+    expect(copy.checkedBy).toEqual([]);
+  });
+
+  test('an item with no link or notes copies without undefined fields', async () => {
+    // Firestore rejects undefined, so they must be absent rather than blank.
+    await viewMyArchive();
+    fireEvent.click(addButton()!);
+
+    await waitFor(() => expect(matthewItems()).toHaveLength(2));
+    const copy = matthewItems()[1];
+    expect('link' in copy).toBe(false);
+    expect('notes' in copy).toBe(false);
+  });
+
+  test('confirms inline, since the copy lands in a year not on screen', async () => {
+    await viewMyArchive();
+    fireEvent.click(addButton()!);
+    expect(await screen.findByText('Added')).toBeInTheDocument();
+  });
+});

@@ -2063,3 +2063,32 @@ body {
   opacity: 0.82;
   text-shadow: 0 0 8px rgba(255, 255, 255, 0.35);
 }
+
+/* "Add to <year>" on archived list rows — copies the item into this season */
+.copy-year-button {
+  background: var(--pine);
+  color: #fbf6ec;
+  border: none;
+  padding: 6px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  justify-content: center;
+}
+
+.copy-year-button:hover:not(:disabled) {
+  background: #00553f;
+}
+
+.copy-year-button.copied,
+.copy-year-button:disabled {
+  background: #00553f;
+  cursor: default;
+  opacity: 1;
+}

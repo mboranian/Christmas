@@ -17,6 +17,9 @@ interface ChristmasItemComponentProps {
   isReorderMode?: boolean;
   /** Archived season: show the row, offer no controls. */
   readOnly?: boolean;
+  /** Archived season only: the live season a copy would be added to. */
+  copyToYear?: number;
+  onCopyToYear?: (item: ChristmasItem) => void | Promise<void>;
 }
 
 const ChristmasItemComponent: React.FC<ChristmasItemComponentProps> = ({
@@ -32,7 +35,9 @@ const ChristmasItemComponent: React.FC<ChristmasItemComponentProps> = ({
   itemIndex,
   totalItems,
   isReorderMode = false,
-  readOnly = false
+  readOnly = false,
+  copyToYear,
+  onCopyToYear
 }) => {
   const isCheckedByCurrentUser = item.checkedBy.includes(currentUser.id);
   const checkedByCount = item.checkedBy.length;
@@ -45,6 +50,21 @@ const ChristmasItemComponent: React.FC<ChristmasItemComponentProps> = ({
   
   // Drag state
   const [isDragOver, setIsDragOver] = useState(false);
+
+  // Copying puts the item in a different year's list, so nothing on screen
+  // changes. Confirm it inline instead.
+  const [justCopied, setJustCopied] = useState(false);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+  }, []);
+
+  const handleCopyToYear = async () => {
+    if (!onCopyToYear) return;
+    await onCopyToYear(item);
+    setJustCopied(true);
+    copyTimer.current = setTimeout(() => setJustCopied(false), 2200);
+  };
   
   // Dropdown menu state (portal + fixed positioning so it sits above everything)
   const [showDropdown, setShowDropdown] = useState(false);
@@ -288,6 +308,31 @@ const ChristmasItemComponent: React.FC<ChristmasItemComponentProps> = ({
                     </svg>
                     Buy Here!
                   </a>
+                )}
+                {readOnly && copyToYear && onCopyToYear && (
+                  <button
+                    onClick={handleCopyToYear}
+                    className={`copy-year-button ${justCopied ? 'copied' : ''}`}
+                    title={`Add a copy of this item to your ${copyToYear} list`}
+                    disabled={justCopied}
+                  >
+                    {justCopied ? (
+                      <>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                          <polyline points="20,6 9,17 4,12"></polyline>
+                        </svg>
+                        Added
+                      </>
+                    ) : (
+                      <>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                          <line x1="12" y1="5" x2="12" y2="19"></line>
+                          <line x1="5" y1="12" x2="19" y2="12"></line>
+                        </svg>
+                        Add to {copyToYear}
+                      </>
+                    )}
+                  </button>
                 )}
                 {!isOwner && !isReorderMode && !readOnly && (
                   <button

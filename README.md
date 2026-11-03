@@ -7,7 +7,9 @@ item they intend to buy, which quietly adds it to their own "Gifts I'm Giving" t
 two people don't buy the same thing. Lists sync between devices in real time.
 
 Each Christmas is kept separately. The year picker beside "All Lists" switches seasons;
-only the current year can be edited, and earlier years are frozen as a record.
+only the current year can be edited, and earlier years are frozen as a record. Items on an
+archived list carry an "Add to <year>" button that copies them into your current list,
+for the thing you wanted last year and still want.
 
 Built with Create React App (React 19 + TypeScript), backed by Firebase Firestore, hosted
 on GitHub Pages.

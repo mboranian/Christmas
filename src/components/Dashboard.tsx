@@ -140,8 +140,14 @@ const Dashboard: React.FC<DashboardProps> = ({ currentUser, onSignOut }) => {
 
   // Wraps a write so a rejection becomes a visible message instead of a
   // console line nobody reads.
-  const runWrite = async (what: string, write: () => Promise<unknown>) => {
-    if (isArchive) return;
+  const runWrite = async (
+    what: string,
+    write: () => Promise<unknown>,
+    { evenInArchive = false }: { evenInArchive?: boolean } = {}
+  ) => {
+    // Archived seasons are read-only, but copying FROM one into the live season
+    // is a write to the current year, so it's allowed.
+    if (isArchive && !evenInArchive) return;
     setIsSyncing(true);
     setSaveError(null);
     try {
@@ -195,6 +201,30 @@ const Dashboard: React.FC<DashboardProps> = ({ currentUser, onSignOut }) => {
         const list = current ?? emptyList();
         return { ...list, items: [...list.items, newItem] };
       })
+    );
+  };
+
+  // Copy an item from an archived season into this year's list. Writes to
+  // CURRENT_SEASON_YEAR, never the archive being viewed.
+  const copyItemToCurrentYear = async (item: ChristmasItem) => {
+    const copy: ChristmasItem = {
+      id: generateId(),
+      title: item.title,
+      checkedBy: [],
+      createdAt: Date.now(),
+    };
+    // Firestore rejects undefined, so only carry these when they have values.
+    if (item.link) copy.link = item.link;
+    if (item.notes) copy.notes = item.notes;
+
+    await runWrite(
+      `add that to your ${CURRENT_SEASON_YEAR} list`,
+      () =>
+        updateUserList(CURRENT_SEASON_YEAR, currentUser.id, (current) => {
+          const list = current ?? emptyList();
+          return { ...list, items: [...list.items, copy] };
+        }),
+      { evenInArchive: true }
     );
   };
 
@@ -759,6 +789,8 @@ const Dashboard: React.FC<DashboardProps> = ({ currentUser, onSignOut }) => {
                             listOwner={selectedUser}
                             anonymizeGivers={anonymizeGivers}
                             readOnly={isArchive}
+                            copyToYear={isArchive ? CURRENT_SEASON_YEAR : undefined}
+                            onCopyToYear={isArchive ? copyItemToCurrentYear : undefined}
                             onToggleCheck={isOwner || isArchive ? () => {} : (itemId) => toggleItemCheck(selectedUserId, itemId)}
                             onDeleteItem={isOwner && !isArchive ? deleteItem : undefined}
                             onEditItem={isOwner && !isArchive ? editItem : undefined}
