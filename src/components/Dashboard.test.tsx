@@ -72,6 +72,7 @@ beforeEach(() => {
     const i = lists.findIndex((l) => l.ownerId === ownerId);
     if (i >= 0) lists[i] = copy(next);
     else lists.push(copy(next));
+    return copy(next);
   });
 
   mocked.subscribeToLists.mockImplementation((_year, cb) => {
@@ -588,5 +589,99 @@ describe('copying an archived item forward', () => {
     await viewMyArchive();
     fireEvent.click(addButton()!);
     expect(await screen.findByText('Added')).toBeInTheDocument();
+  });
+});
+
+// --- your own edits must not depend on the live listener ------------------
+
+describe("an edit shows even if the real-time listener never fires", () => {
+  // The reported bug: an item saved fine but didn't appear until a reload,
+  // because the UI only learned about its own write when Firestore echoed it
+  // back. A dropped listener made that echo never arrive.
+  beforeEach(() => {
+    mocked.subscribeToLists.mockImplementation(() => () => {});
+    mocked.subscribeToGiftsGiving.mockImplementation(() => () => {});
+  });
+
+  test('a new item appears straight away', async () => {
+    setMatthewItems([{ id: 'a', title: 'Gloves' }]);
+    renderDashboard();
+    await screen.findByText('Gloves');
+
+    fireEvent.click(screen.getByRole('button', { name: /add item/i }));
+    fireEvent.change(screen.getByLabelText(/item name/i), { target: { value: 'Boots' } });
+    fireEvent.click(screen.getByRole('button', { name: /^add item$/i }));
+
+    expect(await screen.findByText('Boots')).toBeInTheDocument();
+  });
+
+  test('a deletion disappears straight away', async () => {
+    setMatthewItems([{ id: 'a', title: 'Gloves' }, { id: 'b', title: 'Scarf' }]);
+    renderDashboard();
+    await screen.findByText('Gloves');
+
+    await openFirstItemMenu();
+    fireEvent.click(await screen.findByText('Delete'));
+
+    await waitFor(() => expect(screen.queryByText('Gloves')).not.toBeInTheDocument());
+    expect(screen.getByText('Scarf')).toBeInTheDocument();
+  });
+
+});
+
+// --- returning to a backgrounded tab (the mobile case) ---------------------
+
+describe('coming back to a suspended tab', () => {
+  // Phones freeze or discard backgrounded tabs, and the listener can come back
+  // dead without firing an error — so the page must re-read on resume.
+  const resume = () => {
+    Object.defineProperty(document, 'visibilityState', {
+      value: 'visible',
+      configurable: true,
+    });
+    fireEvent(document, new Event('visibilitychange'));
+  };
+
+  test('re-reads the lists when the page becomes visible', async () => {
+    mocked.subscribeToLists.mockImplementation(() => () => {});
+    renderDashboard();
+    await screen.findByText('Gloves');
+
+    const before = mocked.getAllLists.mock.calls.length;
+
+    // something changed while the phone was locked
+    setMatthewItems([{ id: 'a', title: 'Gloves' }, { id: 'b', title: 'Added elsewhere' }]);
+    resume();
+
+    await waitFor(() =>
+      expect(mocked.getAllLists.mock.calls.length).toBeGreaterThan(before)
+    );
+    expect(await screen.findByText('Added elsewhere')).toBeInTheDocument();
+  });
+
+  test('also re-reads on pageshow, for iOS back/forward cache restores', async () => {
+    mocked.subscribeToLists.mockImplementation(() => () => {});
+    renderDashboard();
+    await screen.findByText('Gloves');
+
+    const before = mocked.getAllLists.mock.calls.length;
+    fireEvent(window, new Event('pageshow'));
+
+    await waitFor(() =>
+      expect(mocked.getAllLists.mock.calls.length).toBeGreaterThan(before)
+    );
+  });
+
+  test('a failed refresh leaves what is on screen alone', async () => {
+    mocked.subscribeToLists.mockImplementation(() => () => {});
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    renderDashboard();
+    await screen.findByText('Gloves');
+
+    mocked.getAllLists.mockRejectedValueOnce(new Error('offline'));
+    resume();
+
+    // still readable rather than blanked
+    await waitFor(() => expect(screen.getByText('Gloves')).toBeInTheDocument());
   });
 });

@@ -129,33 +129,65 @@ export class FirebaseStorage {
     return mergeSnapshot(snapshot);
   }
 
+  /**
+   * A dropped onSnapshot listener never recovers on its own — the error
+   * callback fires once and that's the end of it. On a tab left open for days
+   * (which is how this app gets used in December) one network blip would
+   * silently stop every live update until a reload. So re-attach on error,
+   * backing off so a persistent failure doesn't spin.
+   */
   subscribeToLists(year: number, callback: (lists: ChristmasList[]) => void): Unsubscribe {
     if (this.unsubscribe) {
       this.unsubscribe();
+      this.unsubscribe = null;
     }
 
     let previous: string | null = null;
+    let detach: Unsubscribe | null = null;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    let stopped = false;
+    let failures = 0;
 
-    const [c, ...rest] = listsPath(year);
+    const attach = () => {
+      if (stopped) return;
+      const [c, ...rest] = listsPath(year);
 
-    this.unsubscribe = onSnapshot(
-      collection(db, c, ...rest),
-      (snapshot) => {
-        const lists = mergeSnapshot(snapshot);
-        const serialized = JSON.stringify(lists);
-        // Firestore echoes our own writes back; skip identical payloads so the
-        // UI doesn't re-render for no reason.
-        if (serialized === previous) return;
-        previous = serialized;
-        debug('🔄 Real-time update received (lists)');
-        callback(lists);
-      },
-      (error) => {
-        console.error('Error in lists listener:', error);
-      }
-    );
+      detach = onSnapshot(
+        collection(db, c, ...rest),
+        (snapshot) => {
+          failures = 0;
+          const lists = mergeSnapshot(snapshot);
+          const serialized = JSON.stringify(lists);
+          // Firestore echoes our own writes back; skip identical payloads so
+          // the UI doesn't re-render for no reason.
+          if (serialized === previous) return;
+          previous = serialized;
+          debug('🔄 Real-time update received (lists)');
+          callback(lists);
+        },
+        (error) => {
+          if (detach) detach();
+          detach = null;
+          if (stopped) return;
+          failures += 1;
+          const delay = Math.min(30000, 1000 * 2 ** (failures - 1));
+          console.error(`Lists listener dropped; retrying in ${delay}ms:`, error);
+          retry = setTimeout(attach, delay);
+        }
+      );
+    };
 
-    return this.unsubscribe;
+    attach();
+
+    const stop: Unsubscribe = () => {
+      stopped = true;
+      if (retry) clearTimeout(retry);
+      if (detach) detach();
+      detach = null;
+    };
+
+    this.unsubscribe = stop;
+    return stop;
   }
 
   async isOnline(): Promise<boolean> {

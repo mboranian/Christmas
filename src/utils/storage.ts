@@ -57,13 +57,15 @@ export const updateUserList = async (
   year: number,
   ownerId: string,
   mutate: (current: ChristmasList | null) => ChristmasList
-): Promise<void> => {
+): Promise<ChristmasList> => {
   if (isArchivedYear(year)) {
     // Archived seasons are read-only. The UI hides the controls, but guard here
     // too so a stray call can't rewrite history.
     throw new Error(`${year} is an archived season and can't be edited`);
   }
-  await firebaseStorage.updateUserList(year, ownerId, mutate);
+  // Returns the list as written, so callers can show their own change straight
+  // away instead of waiting for the listener to echo it back.
+  return firebaseStorage.updateUserList(year, ownerId, mutate);
 };
 
 export const subscribeToLists = (year: number, callback: (lists: ChristmasList[]) => void) => {

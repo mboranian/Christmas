@@ -101,6 +101,36 @@ const Dashboard: React.FC<DashboardProps> = ({ currentUser, onSignOut }) => {
     };
   }, [currentUser, selectedYear]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Mobile browsers freeze — and iOS may outright discard and restore — a
+  // backgrounded tab. The Firestore listener often comes back dead without ever
+  // firing an error, so reconnect-on-error can't catch it: the page just goes
+  // quiet and new items only show after a manual reload. Re-read whenever the
+  // page becomes visible again, which is the moment the user is looking at it.
+  useEffect(() => {
+    const refreshIfVisible = async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const [lists, gifts] = await Promise.all([
+          getAllLists(selectedYear),
+          getGiftsGiving(selectedYear, currentUser.id),
+        ]);
+        setAllLists(lists);
+        setGiftsGiving(gifts);
+      } catch (error) {
+        // offline on resume is fine — the cached copy stays on screen
+        console.warn('Could not refresh on resume:', error);
+      }
+    };
+
+    document.addEventListener('visibilitychange', refreshIfVisible);
+    // iOS restores pages from the back/forward cache; pageshow fires then
+    window.addEventListener('pageshow', refreshIfVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', refreshIfVisible);
+      window.removeEventListener('pageshow', refreshIfVisible);
+    };
+  }, [currentUser, selectedYear]);
+
   // Close settings menu when clicking outside or pressing Escape
   useEffect(() => {
     if (!isSettingsOpen) return;
@@ -163,7 +193,7 @@ const Dashboard: React.FC<DashboardProps> = ({ currentUser, onSignOut }) => {
 
   const createNewList = async () => {
     await runWrite('create your list', () =>
-      updateUserList(selectedYear, currentUser.id, (current) => current ?? {
+      writeList(selectedYear, currentUser.id, (current) => current ?? {
         id: generateId(),
         ownerId: currentUser.id,
         ownerName: currentUser.name,
@@ -171,6 +201,35 @@ const Dashboard: React.FC<DashboardProps> = ({ currentUser, onSignOut }) => {
         createdAt: Date.now(),
       })
     );
+  };
+
+  /**
+   * Write a list, then put the result straight into local state.
+   *
+   * The UI used to learn about your own change only when Firestore echoed it
+   * back through the real-time listener. If that listener had dropped, the save
+   * succeeded but nothing appeared until a reload. Applying the returned list
+   * here makes your own edits show immediately either way; the listener still
+   * handles everyone else's.
+   */
+  const writeList = async (
+    year: number,
+    ownerId: string,
+    mutate: (current: ChristmasList | null) => ChristmasList
+  ) => {
+    const saved = await updateUserList(year, ownerId, mutate);
+    // Only if it belongs to the season on screen — copying forward from an
+    // archive writes to a year we aren't looking at.
+    if (year === selectedYear) {
+      setAllLists((lists) => {
+        const i = lists.findIndex((list) => list.ownerId === saved.ownerId);
+        if (i === -1) return [...lists, saved];
+        const next = [...lists];
+        next[i] = saved;
+        return next;
+      });
+    }
+    return saved;
   };
 
   // Every edit below hands `updateUserList` a function rather than a finished
@@ -197,7 +256,7 @@ const Dashboard: React.FC<DashboardProps> = ({ currentUser, onSignOut }) => {
 
     setShowAddForm(false);
     await runWrite('add that item', () =>
-      updateUserList(selectedYear, currentUser.id, (current) => {
+      writeList(selectedYear, currentUser.id, (current) => {
         const list = current ?? emptyList();
         return { ...list, items: [...list.items, newItem] };
       })
@@ -220,7 +279,7 @@ const Dashboard: React.FC<DashboardProps> = ({ currentUser, onSignOut }) => {
     await runWrite(
       `add that to your ${CURRENT_SEASON_YEAR} list`,
       () =>
-        updateUserList(CURRENT_SEASON_YEAR, currentUser.id, (current) => {
+        writeList(CURRENT_SEASON_YEAR, currentUser.id, (current) => {
           const list = current ?? emptyList();
           return { ...list, items: [...list.items, copy] };
         }),
@@ -232,7 +291,7 @@ const Dashboard: React.FC<DashboardProps> = ({ currentUser, onSignOut }) => {
     if (selectedUserId !== currentUser.id) return;
 
     await runWrite('delete that item', () =>
-      updateUserList(selectedYear, currentUser.id, (current) => {
+      writeList(selectedYear, currentUser.id, (current) => {
         const list = current ?? emptyList();
         return { ...list, items: list.items.filter(item => item.id !== itemId) };
       })
@@ -243,7 +302,7 @@ const Dashboard: React.FC<DashboardProps> = ({ currentUser, onSignOut }) => {
     if (selectedUserId !== currentUser.id) return;
 
     await runWrite('save that change', () =>
-      updateUserList(selectedYear, currentUser.id, (current) => {
+      writeList(selectedYear, currentUser.id, (current) => {
         const list = current ?? emptyList();
         return {
           ...list,
@@ -264,7 +323,7 @@ const Dashboard: React.FC<DashboardProps> = ({ currentUser, onSignOut }) => {
     if (selectedUserId !== currentUser.id) return;
 
     await runWrite('reorder your list', () =>
-      updateUserList(selectedYear, currentUser.id, (current) => {
+      writeList(selectedYear, currentUser.id, (current) => {
         const list = current ?? emptyList();
         const items = [...list.items];
         const from = items.findIndex(item => item.id === draggedId);
@@ -287,7 +346,7 @@ const Dashboard: React.FC<DashboardProps> = ({ currentUser, onSignOut }) => {
     let checkedItem: ChristmasItem | null = null;
 
     await runWrite(checked ? 'check that item' : 'uncheck that item', async () => {
-      await updateUserList(selectedYear, listOwnerId, (current) => {
+      await writeList(selectedYear, listOwnerId, (current) => {
         // Firestore re-runs this callback if the document changed underneath us,
         // so reset per-attempt state rather than carrying it over.
         changed = false;
